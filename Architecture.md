@@ -2,7 +2,7 @@
 
 ## Stack
 
-- **Backend:** PHP, exposing a JSON API. Runs on XAMPP (Apache) locally.
+- **Backend:** PHP, exposing a JSON API. Locally this runs via PHP's built-in dev server (`php -S localhost:8080 -t public`, started with `start-services.ps1`/`start-services.bat`), not Apache — XAMPP is used only for MySQL locally. Apache/cPanel is the target in production (Bluehost).
 - **Database:** MySQL (via XAMPP locally; Bluehost-managed MySQL in production).
 - **Frontend:** React SPA, calling the PHP JSON API.
 - **Auth:** Real login (not "whoever's on localhost is me") is designed in from the start, since remote deployment is a planned next step even though not day one.
@@ -15,6 +15,26 @@ NutriPal is intended to eventually run on a Bluehost shared hosting plan, which 
 The app's analysis needs (macro/micronutrient math, activity/weight correlation) are arithmetic over a single user's modest dataset — not heavy enough to need Python's data-science ecosystem (pandas etc.), so giving that up costs little.
 
 React was chosen over server-rendered PHP views specifically because fast meal logging (near-identical daily meals with small tweaks) is a first-class feature, not an afterthought — that UX benefits from a proper SPA rather than full-page form submissions.
+
+## Frontend (dev setup, done 2026-09-08)
+
+The React app lives in `frontend/` (scaffolded with Vite, plain JavaScript — no TypeScript yet). It runs as its own dev server, separate from the PHP one:
+
+```
+cd frontend
+npm install   # first time only
+npm run dev   # http://localhost:5173
+```
+
+`frontend/vite.config.js` proxies any `/api/*` request to `http://localhost:8080` (the PHP dev server), so the app can just `fetch('/api/...')` with no CORS handling needed in dev. The PHP side of the API lives under `public/api/` — one file per endpoint (`login.php`, `food-log.php`, `heart-rate.php`, `sleep.php`, `exercise.php`), matching this project's existing one-file-per-concern style rather than a router/framework. All four data endpoints share `src/LocalDay.php` for local-day bucketing (see below). Not wired into `start-services.ps1` yet (that script is XAMPP/PHP-specific per its own header) — start the frontend dev server separately for now.
+
+There's a placeholder login (`public/api/login.php`, `frontend/src/components/Login.jsx`) with no password/session/security of any kind — it just looks up a real user by email and the frontend remembers the result in `localStorage`. It exists purely to give the frontend a real "current user" concept and exercise a POST round-trip; real authentication is still future work (see "Auth" above).
+
+**Pages so far** (a simple tab switcher in `App.jsx`, no router library yet): Food, Heart Rate, Sleep, Exercise. Each manages its own selected date independently via a shared `frontend/src/components/DateNav.jsx` + `frontend/src/dateUtils.js` (local-day-safe date math, and converting the API's UTC datetime strings to the viewer's local time for display). Heart Rate uses `chart.js`/`react-chartjs-2` (the frontend's first real dependency beyond React itself) for a day's bpm trend — the API pre-buckets raw readings into 10-minute averages server-side (`public/api/heart-rate.php`) rather than shipping tens of thousands of raw points to the browser.
+
+The Heart Rate chart also overlays sleep and exercise periods as shaded background bands (`chartjs-plugin-annotation`), so you can see e.g. a heart-rate spike lining up with a walk, or the overnight low lining up with sleep. This needed the x-axis to switch from category labels to a linear "minutes since local midnight" scale (0–1440) so overlay boxes and the bpm line share one coordinate system; `heart-rate.php` returns `exercise_periods`/`sleep_periods` clipped to that same [0, 1440] range (a sleep session starting the evening before gets clipped to start at 0) using an *overlap* query (does the session touch this day's window at all), which is a different, looser rule than `exercise.php`/`sleep.php`'s own single-page day-assignment rules.
+
+**`src/LocalDay.php`** centralizes the local-day-bucketing logic (see the "Frontend (dev setup...)" note above and `doc/wiki/Data-Sync.md`) so all four endpoints compute it identically instead of repeating the same `DateTimeImmutable`/`DateTimeZone` dance. Sleep uses a different bucketing rule than the other three: a session is shown on the day it *ended* (the "woke up on this day" convention), not the day it started, since sleep sessions usually span midnight.
 
 ## Deployment target (future)
 
